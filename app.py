@@ -181,59 +181,90 @@ def predict_stock():
             st.code(traceback.format_exc())
         return None, None
 
-# Main app flow
+# Initialize session-level prediction cache: {(market, ticker, days): (historical, predictions)}
+if "prediction_cache" not in st.session_state:
+    st.session_state["prediction_cache"] = {}
+
+# Default "Show Historical Data" to enabled whenever the user switches market or stock
+current_selection = (market, ticker)
+if st.session_state.get("last_selected_stock") != current_selection:
+    st.session_state["last_selected_stock"] = current_selection
+    st.session_state["show_historical_data"] = True
+
+cache_key = (market, ticker, days_to_predict)
+
+# Main app flow: compute & cache on Predict click, restore automatically if already cached
 if st.sidebar.button("Predict"):
     with st.spinner("Generating professional analysis..."):
         historical, predictions = predict_stock()
-        
         if historical is not None and predictions is not None:
-            col1, col2 = st.columns([3, 1])
-            
-            with col1:
-                st.plotly_chart(
-                    create_professional_chart(historical, predictions), 
-                    use_container_width=True
-                )
-            
-            with col2:
-                st.subheader("Prediction Summary")
-                if not historical.empty:
-                    try:
-                        # Get current price as float
-                        current_price = float(historical['Close'].iloc[-1])
-                        price_str = f"${current_price:.2f}" if market == 'US' else f"₹{current_price:.2f}"
-                        st.metric("Current Price", price_str)
-                        
-                        # Display predictions
-                        for i, price in enumerate(predictions, 1):
-                            try:
-                                # Convert all values to float explicitly
-                                pred_price = float(price)
-                                current_close_value = float(current_price if i == 1 else predictions[i-2])
-                                delta = float(pred_price - current_close_value)
-                                
-                                # Safe percentage calculation
-                                delta_pct = 0.0 if current_close_value == 0 else float((delta / current_close_value) * 100)
-                                
-                                # Format the delta display
-                                delta_display = f"{delta:.2f} ({delta_pct:.2f}%)"
-                                
-                                st.metric(
-                                    f"Day {i} Forecast", 
-                                    f"${pred_price:.2f}" if market == 'US' else f"₹{pred_price:.2f}",
-                                    delta_display,
-                                    delta_color="normal"
-                                )
-                            except (ValueError, TypeError, IndexError) as e:
-                                st.error(f"Error processing prediction {i}: {str(e)}")
-                    except Exception as e:
-                        st.error(f"Error displaying results: {str(e)}")
+            st.session_state["prediction_cache"][cache_key] = (historical, predictions)
 
-# Historical data toggle
-if st.sidebar.checkbox("Show Historical Data"):
-    data = cached_fetch(ticker, market)
+cached_result = st.session_state["prediction_cache"].get(cache_key)
+if cached_result is not None:
+    historical, predictions = cached_result
+    st.plotly_chart(
+        create_professional_chart(historical, predictions),
+        use_container_width=True
+    )
+
+    st.subheader("Prediction Summary")
+    if not historical.empty:
+        try:
+            current_price = float(historical['Close'].iloc[-1])
+            currency_sym = "$" if market == 'US' else "₹"
+            price_col = f"Predicted Price ({currency_sym})"
+            change_col = f"Price Change ({currency_sym})"
+            pct_col = "Percentage Change"
+
+            st.metric("Current Price", f"{currency_sym}{current_price:,.2f}")
+
+            rows = []
+            for i, price in enumerate(predictions, 1):
+                pred_price = float(price)
+                prev_close = float(current_price if i == 1 else predictions[i - 2])
+                delta = pred_price - prev_close
+                delta_pct = 0.0 if prev_close == 0 else (delta / prev_close) * 100.0
+                rows.append({
+                    "Forecast Day": f"Day {i}",
+                    price_col: pred_price,
+                    change_col: delta,
+                    pct_col: delta_pct,
+                })
+
+            forecast_df = pd.DataFrame(rows)
+
+            def _color_change(val: float) -> str:
+                if val > 0:
+                    return "color: #22c55e; font-weight: 600;"
+                if val < 0:
+                    return "color: #ef4444; font-weight: 600;"
+                return ""
+
+            styled_df = (
+                forecast_df.style
+                .format({
+                    price_col: f"{currency_sym}{{:,.2f}}",
+                    change_col: f"{currency_sym}{{:+,.2f}}",
+                    pct_col: "{:+.2f}%",
+                })
+                .map(_color_change, subset=[change_col, pct_col])
+                .set_properties(
+                    subset=[price_col, change_col, pct_col],
+                    **{"text-align": "right"},
+                )
+            )
+
+            st.dataframe(styled_df, use_container_width=True, hide_index=True)
+        except Exception as e:
+            st.error(f"Error displaying results: {str(e)}")
+
+# Historical data toggle (below Prediction Summary, enabled by default per stock)
+show_historical = st.checkbox("Show Historical Data", key="show_historical_data")
+if show_historical:
+    data = cached_result[0] if cached_result is not None else cached_fetch(ticker, market)
     if data is not None:
-        st.dataframe(data.tail())
+        st.dataframe(data.tail(), use_container_width=True)
     else:
         st.error("❌ No data available for this ticker")
 
