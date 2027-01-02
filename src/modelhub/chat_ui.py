@@ -8,6 +8,7 @@ connected to the read-only Stock Market MCP Server.
 import streamlit as st
 
 from src.modelhub.agent import run_agent_turn
+from src.modelhub.config import get_config_status
 
 
 def render_ai_chat_tab() -> None:
@@ -22,7 +23,19 @@ def render_ai_chat_tab() -> None:
     if "chat_messages" not in st.session_state:
         st.session_state.chat_messages = []
 
+    status = get_config_status()
     col_info, col_clear = st.columns([4, 1])
+    with col_info:
+        if status["gemini_configured"]:
+            st.caption(
+                f"Gemini configured via `{status['gemini_key_source']}` · "
+                f"Model: `{status['gemini_model']}`"
+            )
+        else:
+            st.warning(
+                "AI Assistant is not configured yet. Set `GEMINI_API_KEY` in "
+                "`.env`, environment variables, or Streamlit Secrets."
+            )
     with col_clear:
         if st.button("Clear Chat", use_container_width=True):
             st.session_state.chat_messages = []

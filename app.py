@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from tensorflow.keras.models import load_model
+from src.modelhub.chat_ui import render_ai_chat_tab
 from utils.data_fetcher import fetch_indian_stock, fetch_us_stock
 from utils.preprocess import add_technical_indicators, preprocess_for_lstm
 from datetime import datetime, timedelta
@@ -193,80 +194,87 @@ if st.session_state.get("last_selected_stock") != current_selection:
 
 cache_key = (market, ticker, days_to_predict)
 
-# Main app flow: compute & cache on Predict click, restore automatically if already cached
-if st.sidebar.button("Predict"):
-    with st.spinner("Generating professional analysis..."):
-        historical, predictions = predict_stock()
-        if historical is not None and predictions is not None:
-            st.session_state["prediction_cache"][cache_key] = (historical, predictions)
+# Main app tabs: existing Dashboard + MCP AI Assistant
+tab_dashboard, tab_chat = st.tabs(["📈 Dashboard", "🤖 AI Assistant"])
 
-cached_result = st.session_state["prediction_cache"].get(cache_key)
-if cached_result is not None:
-    historical, predictions = cached_result
-    st.plotly_chart(
-        create_professional_chart(historical, predictions),
-        use_container_width=True
-    )
+with tab_dashboard:
+    # Main app flow: compute & cache on Predict click, restore automatically if already cached
+    if st.sidebar.button("Predict"):
+        with st.spinner("Generating professional analysis..."):
+            historical, predictions = predict_stock()
+            if historical is not None and predictions is not None:
+                st.session_state["prediction_cache"][cache_key] = (historical, predictions)
 
-    st.subheader("Prediction Summary")
-    if not historical.empty:
-        try:
-            current_price = float(historical['Close'].iloc[-1])
-            currency_sym = "$" if market == 'US' else "₹"
-            price_col = f"Predicted Price ({currency_sym})"
-            change_col = f"Price Change ({currency_sym})"
-            pct_col = "Percentage Change"
+    cached_result = st.session_state["prediction_cache"].get(cache_key)
+    if cached_result is not None:
+        historical, predictions = cached_result
+        st.plotly_chart(
+            create_professional_chart(historical, predictions),
+            use_container_width=True
+        )
 
-            st.metric("Current Price", f"{currency_sym}{current_price:,.2f}")
+        st.subheader("Prediction Summary")
+        if not historical.empty:
+            try:
+                current_price = float(historical['Close'].iloc[-1])
+                currency_sym = "$" if market == 'US' else "₹"
+                price_col = f"Predicted Price ({currency_sym})"
+                change_col = f"Price Change ({currency_sym})"
+                pct_col = "Percentage Change"
 
-            rows = []
-            for i, price in enumerate(predictions, 1):
-                pred_price = float(price)
-                prev_close = float(current_price if i == 1 else predictions[i - 2])
-                delta = pred_price - prev_close
-                delta_pct = 0.0 if prev_close == 0 else (delta / prev_close) * 100.0
-                rows.append({
-                    "Forecast Day": f"Day {i}",
-                    price_col: pred_price,
-                    change_col: delta,
-                    pct_col: delta_pct,
-                })
+                st.metric("Current Price", f"{currency_sym}{current_price:,.2f}")
 
-            forecast_df = pd.DataFrame(rows)
+                rows = []
+                for i, price in enumerate(predictions, 1):
+                    pred_price = float(price)
+                    prev_close = float(current_price if i == 1 else predictions[i - 2])
+                    delta = pred_price - prev_close
+                    delta_pct = 0.0 if prev_close == 0 else (delta / prev_close) * 100.0
+                    rows.append({
+                        "Forecast Day": f"Day {i}",
+                        price_col: pred_price,
+                        change_col: delta,
+                        pct_col: delta_pct,
+                    })
 
-            def _color_change(val: float) -> str:
-                if val > 0:
-                    return "color: #22c55e; font-weight: 600;"
-                if val < 0:
-                    return "color: #ef4444; font-weight: 600;"
-                return ""
+                forecast_df = pd.DataFrame(rows)
 
-            styled_df = (
-                forecast_df.style
-                .format({
-                    price_col: f"{currency_sym}{{:,.2f}}",
-                    change_col: f"{currency_sym}{{:+,.2f}}",
-                    pct_col: "{:+.2f}%",
-                })
-                .map(_color_change, subset=[change_col, pct_col])
-                .set_properties(
-                    subset=[price_col, change_col, pct_col],
-                    **{"text-align": "right"},
+                def _color_change(val: float) -> str:
+                    if val > 0:
+                        return "color: #22c55e; font-weight: 600;"
+                    if val < 0:
+                        return "color: #ef4444; font-weight: 600;"
+                    return ""
+
+                styled_df = (
+                    forecast_df.style
+                    .format({
+                        price_col: f"{currency_sym}{{:,.2f}}",
+                        change_col: f"{currency_sym}{{:+,.2f}}",
+                        pct_col: "{:+.2f}%",
+                    })
+                    .map(_color_change, subset=[change_col, pct_col])
+                    .set_properties(
+                        subset=[price_col, change_col, pct_col],
+                        **{"text-align": "right"},
+                    )
                 )
-            )
 
-            st.dataframe(styled_df, use_container_width=True, hide_index=True)
-        except Exception as e:
-            st.error(f"Error displaying results: {str(e)}")
+                st.dataframe(styled_df, use_container_width=True, hide_index=True)
+            except Exception as e:
+                st.error(f"Error displaying results: {str(e)}")
 
-# Historical data toggle (below Prediction Summary, enabled by default per stock)
-show_historical = st.checkbox("Show Historical Data", key="show_historical_data")
-if show_historical:
-    data = cached_result[0] if cached_result is not None else cached_fetch(ticker, market)
-    if data is not None:
-        st.dataframe(data.tail(), use_container_width=True)
-    else:
-        st.error("❌ No data available for this ticker")
+    # Historical data toggle (below Prediction Summary, enabled by default per stock)
+    show_historical = st.checkbox("Show Historical Data", key="show_historical_data")
+    if show_historical:
+        data = cached_result[0] if cached_result is not None else cached_fetch(ticker, market)
+        if data is not None:
+            st.dataframe(data.tail(), use_container_width=True)
+        else:
+            st.error("❌ No data available for this ticker")
+
+with tab_chat:
+    render_ai_chat_tab()
 
 # Refresh note
 st.sidebar.caption(f"Data as of {datetime.now().strftime('%Y-%m-%d %H:%M')}")

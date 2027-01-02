@@ -36,7 +36,7 @@ def test_mcp_tools_to_gemini_declarations():
 
 
 def test_missing_api_key_returns_clear_error(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr("src.modelhub.agent.get_gemini_api_key", lambda: "")
     res = run_agent_turn("Show recent predictions", [])
     assert res["ok"] is False
     assert "GEMINI_API_KEY" in res["reply"]
